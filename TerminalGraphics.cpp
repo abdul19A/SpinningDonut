@@ -2,10 +2,9 @@
 #include <sstream>
 #include <vector>
 #include <array>
-#include <chrono>
-#include <thread>
 #include <concepts>
 #include <algorithm>
+
 using rgbArray = std::array<uint8_t, 3>;
 using pixelBuffer = std::vector<rgbArray>;
 const std::string templateStr = "\033[48;2;255;255;255m  \[0m";
@@ -15,17 +14,18 @@ struct Point {
     float y;
 };
 void showRGB(const pixelBuffer& buf, size_t w, size_t h) {
+    std::cout << "\033[H"; // move mouse top left to draw again
     std::ostringstream ss;
-    ss << "\033[H"; // move cursor top
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
             const auto& p = buf[y * w + x];
             ss << "\033[48;2;" << int(p[0]) << ";" << int(p[1]) << ";" << int(p[2]) << "m  ";
         }
-        ss << "\033[0m\n";
+        ss << "\033[0m\n"; // new line
+
     }
     std::cout << ss.str() << std::flush;
-
+    
 }
 void makeWhiteBuffer(pixelBuffer& buf) {
     for (auto& p : buf) {
@@ -58,7 +58,6 @@ auto getTriangleShaderLambda(const Point& a, const Point& b, const Point& c, con
         }
         };
 }
-
 auto getCircleShaderLamda(Point& p, float &r, const float aa = 0.0) {
     return [&p, &r, aa](rgbArray& arr, const float x, const float y) {
         constexpr float pi = 3.14159f;
@@ -113,7 +112,6 @@ void makeGradientBuffer(pixelBuffer& buf, size_t w, size_t h, double t) {
         }
 	}
 }
-
 template<typename Func>
 requires std::invocable<Func, rgbArray&, float, float>
 void makeBuffer(pixelBuffer& buf, size_t w, size_t h, Func func) {
@@ -127,8 +125,8 @@ void makeBuffer(pixelBuffer& buf, size_t w, size_t h, Func func) {
         }
     }
 }
-
 void shader(rgbArray& p, float x, float y) {
+
     uint8_t r = static_cast<uint8_t>(x * 255);
     uint8_t g = static_cast<uint8_t>(y * 255);
     uint8_t b = 128;
@@ -152,30 +150,25 @@ int main()
     pixelBuffer obj(w*h);
     
     const int fps = 60;
-    auto dt = std::chrono::duration<double>(1.0 / fps);
-    auto next = std::chrono::high_resolution_clock::now() + dt;
-
 	const float aa = 3.0f/std::min(w, h);
+
     Point triPts[3] = { { 0.5f, 0.1f }, { 0.1f, 0.9f }, { 0.9f, 0.9f } };
 	auto triangleLamda = getTriangleShaderLambda(triPts[0], triPts[1], triPts[2], aa);
+
 	Point center{ 0.5f, 0.5f };
 	float radius = 0.5f;
 	auto circleLamda = getCircleShaderLamda(center, radius, aa);
     
     informUserResize(w);
-	
-
-    std::cout << "\033[?1049h"; // alternate buffer
-    std::cout << "\033[?25l";   // hide cursor
+    std::cout << "\033[?25l"; // hide mouse
     float t = 0.0f;
+
     while (true) {
-        std::cout << "\033[H"; // move cursor top-left
+        
         makeBuffer(obj, w, h, triangleLamda);
+        
         showRGB(obj, w, h);
-        std::this_thread::sleep_until(next);
-		std::cout << 1.0f/dt.count() << "\n";
-        next += dt;
-		t += 0.1f;
+		t += 0.01f;
         triPts[0] = { 0.5f + 0.1f * cos(t), 0.1f + 0.1f * sin(t) };
         triPts[1] = { 0.1f + 0.1f * cos(t), 0.9f + 0.1f * sin(t) };
         triPts[2] = { 0.9f + 0.1f * cos(t), 0.9f + 0.1f * sin(t) };
