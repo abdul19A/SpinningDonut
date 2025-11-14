@@ -4,20 +4,22 @@
 #include <array>
 #include <concepts>
 #include <algorithm>
+#include <chrono>
+#include <thread>
 
 using rgbArray = std::array<uint8_t, 3>;
 using pixelBuffer = std::vector<rgbArray>;
-const std::string templateStr = "\033[48;2;255;255;255m  \[0m";
-
+const std::string pixelTemplateStr = "\033[48;2;255;255;255m  ";
+const std::string endlnTemplateStr = "\n";
 struct Point {
     float x;
     float y;
 };
-void showRGB(const pixelBuffer& buf, size_t w, size_t h) {
+void showRGB2(const pixelBuffer& buf, size_t w, size_t h) {
     std::cout << "\033[H"; // move mouse top left to draw again
     std::ostringstream ss;
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
+    for (uint8_t y = 0; y < h; ++y) {
+        for (uint8_t x = 0; x < w; ++x) {
             const auto& p = buf[y * w + x];
             ss << "\033[48;2;" << int(p[0]) << ";" << int(p[1]) << ";" << int(p[2]) << "m  ";
         }
@@ -27,7 +29,21 @@ void showRGB(const pixelBuffer& buf, size_t w, size_t h) {
     std::cout << ss.str() << std::flush;
     
 }
-void makeWhiteBuffer(pixelBuffer& buf) {
+void buildRGB(std::string& ostring, const pixelBuffer& buf, size_t w, size_t h) {
+	size_t offset = 0;
+    for (size_t y = 0; y < h; ++y) {
+        for (size_t x = 0; x < w; ++x) {
+            const auto& p = buf[y * w + x];
+            offset += snprintf(&ostring[offset], ostring.size() - offset,
+                "\033[48;2;%d;%d;%dm  ", p[0], p[1], p[2]);
+        }
+        offset += snprintf(&ostring[offset], ostring.size() - offset, "\n");
+    }
+    offset += snprintf(&ostring[offset], ostring.size() - offset, "\033[0m\n");
+    
+    ostring.resize(offset);
+}
+void makeWhiteShader(pixelBuffer& buf) {
     for (auto& p : buf) {
         p = {255, 255, 255};
     }
@@ -36,6 +52,9 @@ auto getTriangleShaderLambda(const Point& a, const Point& b, const Point& c, con
     return [&a, &b, &c, aa](rgbArray& arr, const float x, const float y) {
         // Barycentric technique
         float denom = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+        if (denom == 0.0) {
+            denom = 0.1f;
+        }
         float alpha = ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / denom;
         float beta = ((c.y - a.y) * (x - c.x) + (a.x - c.x) * (y - c.y)) / denom;
         float gamma = 1.0f - alpha - beta;
@@ -49,11 +68,12 @@ auto getTriangleShaderLambda(const Point& a, const Point& b, const Point& c, con
         }
         else {
             float coverage = std::max(0.0f, std::min({ alpha, beta, gamma }) + aa);
+        
 			float brightness = std::clamp(coverage / aa, 0.0f, 1.0f) * 255;
             arr = {
-                static_cast<uint8_t>(alpha * brightness),
-                static_cast<uint8_t>(beta * brightness),
-                static_cast<uint8_t>(gamma * brightness)
+                static_cast<uint8_t>(abs(alpha * brightness)),
+                static_cast<uint8_t>(abs(beta * brightness)), // weird proccessor specifications, x86 setst it to max while ARM64 clamps it to 0
+                static_cast<uint8_t>(abs(gamma * brightness)) // best thing to do is abs before casting
             };
         }
         };
@@ -100,9 +120,9 @@ void makeGradientBuffer(pixelBuffer& buf, size_t w, size_t h, double t) {
     float dy = 128.0f / (h - 1);
     uint8_t r, g, b;
     double offset = sin(t)*128;
-    for (int i = 0; i < w; i++) {
+    for (size_t i = 0; i < w; i++) {
         float x = static_cast<float>(i) / w;
-        for (int j = 0; j < h; j++) {
+        for (size_t j = 0; j < h; j++) {
             float y = static_cast<float>(j) / h;
             auto& p = buf[i * w + j];
             r = static_cast<uint8_t>(offset+x);
@@ -148,7 +168,9 @@ int main()
     size_t w = 100;
     size_t h = 100;
     pixelBuffer obj(w*h);
-    
+    std::string terminalString;
+    const size_t max_str_size = w * h * pixelTemplateStr.size() + h * endlnTemplateStr.size();
+	terminalString.resize(max_str_size); // preallocate enough space
     const int fps = 60;
 	const float aa = 3.0f/std::min(w, h);
 
@@ -160,18 +182,25 @@ int main()
 	auto circleLamda = getCircleShaderLamda(center, radius, aa);
     
     informUserResize(w);
-    std::cout << "\033[?25l"; // hide mouse
+    
     float t = 0.0f;
+	double dt = 0.0f;
+    auto lastTime = std::chrono::high_resolution_clock::now();
 
+    std::cout << "\033[?25l"; // hide mouse
+    std::cout << "\033[0m"; 
     while (true) {
-        
-        makeBuffer(obj, w, h, triangleLamda);
-        
-        showRGB(obj, w, h);
-		t += 0.01f;
-        triPts[0] = { 0.5f + 0.1f * cos(t), 0.1f + 0.1f * sin(t) };
-        triPts[1] = { 0.1f + 0.1f * cos(t), 0.9f + 0.1f * sin(t) };
-        triPts[2] = { 0.9f + 0.1f * cos(t), 0.9f + 0.1f * sin(t) };
+		auto curTime = std::chrono::high_resolution_clock::now();
+        std::chrono::duration<double> delta = curTime - lastTime;
+        lastTime = curTime;
+        dt = delta.count();
+		
+        makeBuffer(obj, w, h, shader);
+        buildRGB(terminalString, obj, w, h);
+        std::cout << "\033[H";
+		std::cout << std::flush << terminalString;
+        std::cout << "FPS: " << int(1.0f / dt) << "        \n";
+
     }
 
     std::cout << "\033[?25h";   // show cursor
