@@ -58,9 +58,9 @@ struct TriData {
     size_t p1;
     size_t p2;
     size_t p3;
-    rgbArray col;
+	rgbArray col;
     TriData() = default;
-    TriData(size_t p1, size_t p2, size_t p3, rgbArray col) : p1(p1), p2(p2), p3(p3), col(col) {} ;
+    TriData(size_t p1, size_t p2, size_t p3, rgbArray(col)) : p1(p1), p2(p2), p3(p3), col(col) {} ;
 };
 
 struct Tri {
@@ -77,6 +77,23 @@ bool isNorm(p2 pt) {
 }
 bool TriCompare(const Tri& t1, const Tri& t2) {
     return t1.depth > t2.depth; // farthest to nearest
+}
+
+rgbArray operator*(const rgbArray& lhs, float rhs) {
+    return rgbArray{
+    static_cast<uint8_t>(rhs * lhs[0]),
+    static_cast<uint8_t>(rhs * lhs[1]),
+    static_cast<uint8_t>(rhs * lhs[2]),
+                               lhs[3]
+    };
+}
+rgbArray operator*(float lhs, const rgbArray& rhs) {
+    return rgbArray{
+    static_cast<uint8_t>(lhs * rhs[0]),
+    static_cast<uint8_t>(lhs * rhs[1]),
+    static_cast<uint8_t>(lhs * rhs[2]),
+                               rhs[3]
+    };
 }
 p3 operator-(const p3& lhs, const p3& rhs) {
     return p3{ lhs.x - rhs.x, lhs.y - rhs.y, lhs.z - rhs.z };
@@ -114,8 +131,18 @@ p3 cross(const p3& a, const p3& b) {
         a.x * b.y - a.y * b.x
     };
 }
+float dot(const p2& a, const p2& b) {
+    return a.x * b.x + a.y * b.y;
+}
 float dot(const p3& a, const p3& b) {
     return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+p3 normalize(p3 obj) {
+    return 1.f/sqrtf(dot(obj, obj)) * obj;
+}
+p2 normalize(p2 obj) {
+    return 1.f/sqrtf(dot(obj, obj)) * obj;
 }
 
 void buildRGB(std::string& ostring, const pixelBuffer& buf, size_t w, size_t h) {
@@ -248,7 +275,7 @@ rgbArray getDonutColor(p3 point) {
 }
 
 void generateDonutVars(p3 standingContainer[], 
-                       TriData triBuffer[],
+                       TriData triData[],
                        float bigR, float smallR, size_t nVertBig, size_t nVertSmall) {
     // this will be a constant, non-changing list used all frames
     float dthetaBig = 2 * pi / nVertBig;
@@ -280,8 +307,8 @@ void generateDonutVars(p3 standingContainer[],
 
 
             // clockwise winding
-            triBuffer[(i * nVertSmall + j) * 2] = TriData(tl, tr, bl, getDonutColor(v)); // color is dependent on topleft point for both, consider changing it?
-            triBuffer[(i * nVertSmall + j) * 2 + 1] = TriData(tr, br, bl, getDonutColor(v));
+            triData[(i * nVertSmall + j) * 2] = TriData(tl, tr, bl, getDonutColor(v)); 
+            triData[(i * nVertSmall + j) * 2 + 1] = TriData(tr, br, bl, getDonutColor(v));
 
         }
     }
@@ -328,29 +355,29 @@ void transformDonutVectors(const p3 standingContainerp3[], p3 changingContainerp
     }
 }
 
-void getValidTriangles(std::vector<Tri>& triarr, const p2 changingContainerp2[], const p3 changingContainerp3[],
-                       const TriData triBuffer[], size_t size, const p3& campos)
+void getValidTriangles(std::vector<Tri>& triarr,
+                       const p2 changingContainerp2[], const p3 changingContainerp3[],
+                       const TriData triData[], size_t size, const p3& campos, const p3& lightSource)
 {
     triarr.clear();
     for (size_t i = 0; i < size*2; i++){
-		p2 triPt1 = changingContainerp2[triBuffer[i].p1];
-		p2 triPt2 = changingContainerp2[triBuffer[i].p2];
-        p2 triPt3 = changingContainerp2[triBuffer[i].p3];
-
-        p3 tri3dPt1 = changingContainerp3[triBuffer[i].p1];
-        p3 tri3dPt2 = changingContainerp3[triBuffer[i].p2];
-        p3 tri3dPt3 = changingContainerp3[triBuffer[i].p3];
-
+		p2 triPt1 = changingContainerp2[triData[i].p1];
+		p2 triPt2 = changingContainerp2[triData[i].p2];
+        p2 triPt3 = changingContainerp2[triData[i].p3];
+        if (!(isNorm(triPt1) || isNorm(triPt2) || isNorm(triPt3))) continue; // early out
+        p3 tri3dPt1 = changingContainerp3[triData[i].p1];
+        p3 tri3dPt2 = changingContainerp3[triData[i].p2];
+        p3 tri3dPt3 = changingContainerp3[triData[i].p3];
+        if (tri3dPt1.z < 0 || tri3dPt2.z < 0 || tri3dPt3.z < 0) continue;
 		p3 midpoint3d = (tri3dPt1 + tri3dPt2 + tri3dPt3) * (1.f / 3.f);
         //float depth = changingContainerp3[triBuffer[i].p1].z + changingContainerp3[triBuffer[i].p2].z + changingContainerp3[triBuffer[i].p3].z;
         float depth = midpoint3d.z;
 		p3 camVector = midpoint3d - campos;
-        p3 normal = cross(tri3dPt2 - tri3dPt1, tri3dPt3 - tri3dPt1);
-        bool inScreen = isNorm(triPt1) || isNorm(triPt2) || isNorm(triPt3);
-        bool facesCamera = dot(normal, camVector) < 0;
-
-		if (!facesCamera || !inScreen) continue; // backface culling
-		triarr.push_back(Tri(triPt1, triPt2, triPt3, triBuffer[i].col, depth));
+        p3 normal = normalize(cross(tri3dPt3 - tri3dPt1, tri3dPt2 - tri3dPt1));
+		if (dot(normal, camVector) < 0) continue; // backface culling
+        p3 lightVector = normalize(lightSource - midpoint3d);
+        float brightness = std::max(0.1f, dot(lightVector, normal));
+		triarr.push_back(Tri(triPt1, triPt2, triPt3, triData[i].col * brightness, depth));
     }
     std::sort(triarr.begin(), triarr.end(), TriCompare);
 }
@@ -370,8 +397,12 @@ void informUserResize(size_t w, size_t h) {
 	std::cin.get();
 }
 p3 getCamPoint(float fov, float resx=1.f) {
+    if (fov == 0) {
+		// orthographic projection
+        return p3{ 0.f, 0.f, -10000.f };
+    }
     float fovRad = fov * (pi / 180.f);
-    float z = resx / tanf(fov / 2);
+    float z = resx / tanf(fovRad / 2);
     return p3{0.f, 0.f, -z};
 }
 int main()
@@ -383,14 +414,16 @@ int main()
 	terminalString.resize(max_str_size); // preallocate enough space
     const int fps = 60;
     // ----- donut vars
-	constexpr size_t nVertBig = 80;
-    constexpr size_t nVertSmall = 50;
+	constexpr size_t nVertBig = 200;
+    constexpr size_t nVertSmall = 73;
     constexpr size_t nPts = nVertBig * nVertSmall;
 	
-	const int fov = 10;
-    const p3 camPoint = getCamPoint(fov, 1.f);
+	const int fov = 100;
+    const p3 camPoint = getCamPoint(fov);
 
-	p3 center{ 0, 0, 0.62f };
+	p3 center{ 0.1, 0, 0.62f };
+    p3 lightSource{ -1000.f, -1000.f, 1000.f };
+
     float rbig = 0.2f;
     float rsmall = 0.1f;
     p3 standingPoints3d[nPts];
@@ -412,15 +445,17 @@ int main()
 	// create a triangle for testing
     std::cout << "\033[?25l"; // hide mouse
     std::cout << "\033[0m";  
-    t = 0.0f;
     size_t maxval = 0;
     while (true) {
-        t += 0.1f;
+        t += 0.05f;
         setBufferBlack(obj);
         applyTriShader(obj, triarr);
         buildRGB(terminalString, obj, WIDTH, HEIGHT);
         transformDonutVectors(standingPoints3d, changingPoints3d, points2d, nPts, center, camPoint, fov, t, t, t);
-        getValidTriangles(triarr, points2d, changingPoints3d, triBuffer, nPts, camPoint);
+        getValidTriangles(triarr, points2d, changingPoints3d, triBuffer, nPts, camPoint, lightSource);
+		center.x = cosf(t * 0.5f);
+		center.y = sinf(t * 0.5f);
+		center.z = 3.f + 3 * sinf(t);
         std::cout << "\033[H";
 		std::cout << std::flush << terminalString;
 
