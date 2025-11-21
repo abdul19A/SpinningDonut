@@ -72,6 +72,7 @@ struct Tri {
 	Tri(p2 a, p2 b, p2 c, rgbArray col, float depth) : a(a), b(b), c(c), col(col), depth(depth) {}
     Tri(float ax, float ay, float bx, float by, float cx, float cy, rgbArray col) : a(ax, ay), b(bx, by), c(cx, cy), col(col), depth(0.f) {}
 };
+
 bool isNorm(p2 pt) {
     return !(pt.x < 0.f || pt.x > 1.f || pt.y < 0.f || pt.y > 1.f);
 }
@@ -87,6 +88,7 @@ rgbArray operator*(const rgbArray& lhs, float rhs) {
                                lhs[3]
     };
 }
+// rgb brightness operator
 rgbArray operator*(float lhs, const rgbArray& rhs) {
     return rgbArray{
     static_cast<uint8_t>(lhs * rhs[0]),
@@ -95,6 +97,7 @@ rgbArray operator*(float lhs, const rgbArray& rhs) {
                                rhs[3]
     };
 }
+// p3 operators
 p3 operator-(const p3& lhs, const p3& rhs) {
     return p3{ lhs.x - rhs.x, lhs.y - rhs.y, lhs.z - rhs.z };
 }
@@ -107,7 +110,21 @@ p3 operator*(const p3& lhs, float rhs) {
 p3 operator*(float lhs, const p3& rhs) {
     return p3{ lhs * rhs.x, lhs * rhs.y , lhs * rhs.z };
 }
+float dot(const p3& a, const p3& b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+p3 cross(const p3& a, const p3& b) {
+    return p3{
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x
+    };
+}
+p3 normalize(p3 obj) {
+    return 1.f / sqrtf(dot(obj, obj)) * obj;
+}
 
+// p2 operators
 p2 operator+(const p2& lhs, const p2& rhs) {
     return p2{ lhs.x + rhs.x, lhs.y + rhs.y};
 }
@@ -120,32 +137,18 @@ p2 operator*(const p2& lhs, float rhs) {
 p2 operator*(float lhs, const p2& rhs) {
     return p2{ lhs * rhs.x, lhs * rhs.y };
 }
-
-float sgnArea(const p2& a, const p2& b) {
-	return a.x * b.y - a.y * b.x;
-}
-p3 cross(const p3& a, const p3& b) {
-    return p3{
-        a.y * b.z - a.z * b.y,
-        a.z * b.x - a.x * b.z,
-        a.x * b.y - a.y * b.x
-    };
-}
 float dot(const p2& a, const p2& b) {
     return a.x * b.x + a.y * b.y;
 }
-float dot(const p3& a, const p3& b) {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-p3 normalize(p3 obj) {
-    return 1.f/sqrtf(dot(obj, obj)) * obj;
-}
 p2 normalize(p2 obj) {
-    return 1.f/sqrtf(dot(obj, obj)) * obj;
+    return 1.f / sqrtf(dot(obj, obj)) * obj;
+}
+float sgnArea(const p2& a, const p2& b) {
+	return a.x * b.y - a.y * b.x;
 }
 
-void buildRGB(std::string& ostring, const pixelBuffer& buf, size_t w, size_t h) {
+// creates string to output from rgb buffer
+void makeRGBstring(std::string& ostring, const pixelBuffer& buf, size_t w, size_t h) {
     size_t offset = 0;
     for (size_t y = 0; y < h; ++y) {
         for (size_t x = 0; x < w; ++x) {
@@ -159,15 +162,15 @@ void buildRGB(std::string& ostring, const pixelBuffer& buf, size_t w, size_t h) 
 
     ostring.resize(offset);
 }
-
+// resets the rgb buffer
 void setBufferBlack(pixelBuffer& buf) {
     for (auto& p : buf) {
         p = { 0, 0, 0, 0 }; 
     }
 }
-
+// allows for the creation of a rgb buffer which uses a shader "func"
 template <typename Func>
-void makeBuffer(pixelBuffer& buf, size_t w, size_t h, Func func)
+void makeRGBbuffer(pixelBuffer& buf, size_t w, size_t h, Func func)
 {
     const float dx = 1.0f / (w - 1);
     const float dy = 1.0f / (h - 1);
@@ -183,7 +186,8 @@ void makeBuffer(pixelBuffer& buf, size_t w, size_t h, Func func)
         }
     }
 }
-void combineColors(rgbArray& dest, const rgbArray& src) {
+// blends alpha values
+void applyColor(rgbArray& dest, const rgbArray& src) {
     // simple alpha blending assuming src alpha is in src[3]
     float alpha = src[3] / 255.0f;
     for (size_t i = 0; i < 3; i++) {
@@ -191,7 +195,8 @@ void combineColors(rgbArray& dest, const rgbArray& src) {
     }
 
 }
-void triShader(rgbArray& c, float px, float py, const Tri& tri, const float aa = 1.f) {
+// a shader that basically finds whether or not the pixel is in the triangle
+void triangleShader(rgbArray& c, float px, float py, const Tri& tri) {
     float denom = (tri.b.y - tri.c.y) * (tri.a.x - tri.c.x) + (tri.c.x - tri.b.x) * (tri.a.y - tri.c.y);
 	bool pos = denom > 0;
     if (denom == 0) return; // degenerate triangle
@@ -201,36 +206,11 @@ void triShader(rgbArray& c, float px, float py, const Tri& tri, const float aa =
     if (beta < 0 && pos) return;
     // 1 < gamma + beta + alpha
     if (beta + alpha > denom && pos) return;
-
-    float w = std::min(std::abs(alpha), std::min(std::abs(beta), std::abs(denom - beta - alpha)));
-    float coverage = std::clamp((w + maxPixelSize) / maxPixelSize, 0.f, 1.f);
-    c[3] = static_cast<uint8_t>(c[3] * coverage);
-   // controls AA thickness
-    combineColors(c, tri.col);
+    applyColor(c, tri.col);
 
 }
-void makeTriArrayTest(std::vector<Tri>& triarr) {
-    int numTris = 600;
-    float r = 0.2f;
-	float dtheta = 2 * pi / numTris;
-    std::array<rgbArray, 5> col = {
-        rgbArray{ 255, 255, 120  , 255 },
-        rgbArray{ 255, 255, 0  , 255 },
-        rgbArray{ 255, 0  , 255, 255 },
-        rgbArray{ 0  , 255, 0  , 255 },
-        rgbArray{ 0  , 0  , 255, 255 }
-    };
-    for (int i = 0; i < numTris; i++) {
-        float x = r * cosf(dtheta * i) + 0.5f;
-        float y = r * sinf(dtheta * i) + 0.5f;
-		float x2 = r * cosf(dtheta * (i + 1)) + 0.5f;
-        float y2 = r * sinf(dtheta * (i + 1)) + 0.5f;
-        triarr.push_back(Tri(0.5f, 0.5f, x, y, x2, y2, col[i % col.size()]));
-	}
-    
-}
-
-void applyTriShader(pixelBuffer& buf, std::vector<Tri>& triarr)
+// creates a bounding box to loop over for each triangle
+void applyTriangleShader(pixelBuffer& buf, std::vector<Tri>& triarr)
 {   
     size_t idx = 0;
     for (Tri &tri : triarr) {
@@ -247,22 +227,12 @@ void applyTriShader(pixelBuffer& buf, std::vector<Tri>& triarr)
             for (int ix = minX; ix < maxX; ix++) {
                 float x = ix * dx + cx;
 				if (x < 0.f || x > 1.f || y < 0.f || y > 1.f) continue;
-                triShader(buf[iy * WIDTH + ix], x, y, tri);
+                triangleShader(buf[iy * WIDTH + ix], x, y, tri);
             }
 		}
     }
 }
-
-void coolShader(rgbArray& p, float x, float y) { // default shader for testing
-    if (x == 0.f || x == 1.f || y == 0.f || y == 1.f) { p = { 255 , 255 , 255 }; return; }
-    
-    uint8_t r = static_cast<uint8_t>(x * 255);
-    uint8_t g = static_cast<uint8_t>(y * 255);
-    uint8_t b = 128;
-    uint8_t a = 100;
-    p = { r , g , b };
-}
-
+// gets the colors for a pink sprinkle donut
 rgbArray getDonutColor(p3 point) {
     if (point.z > 0.f) {
         return rgbArray{ 223, 140, 67, 255 };
@@ -273,10 +243,11 @@ rgbArray getDonutColor(p3 point) {
     }
     return rgbArray{ 255, 0, 255, 255 };
 }
-
-void generateDonutVars(p3 standingContainer[], 
-                       TriData triData[],
-                       float bigR, float smallR, size_t nVertBig, size_t nVertSmall) {
+// creates the unmodified and untranslated donut points, creates 
+void generateDonutVars(
+                       p3 standingContainer[], TriData triData[],
+                       const float bigR, const float smallR,
+                       const size_t nVertBig, const size_t nVertSmall) {
     // this will be a constant, non-changing list used all frames
     float dthetaBig = 2 * pi / nVertBig;
     float dthetaSmall = 2 * pi / nVertSmall;
@@ -296,6 +267,7 @@ void generateDonutVars(p3 standingContainer[],
             v.x = bigR * cosB + smallR * cosB * cosS;
             v.y = bigR * sinB + smallR * sinB * cosS;
             v.z = smallR * sinS;
+
             standingContainer[i * nVertSmall + j] = v;
             // the way the vertices are setup you must loop through all the small ring before you go once through the big one
 
@@ -304,7 +276,6 @@ void generateDonutVars(p3 standingContainer[],
             size_t tr = ((i + 1) % nVertBig) * nVertSmall + j;
             size_t bl = i * nVertSmall + (j + 1) % nVertSmall;
             size_t br = ((i + 1) % nVertBig) * nVertSmall + (j + 1) % nVertSmall;
-
 
             // clockwise winding
             triData[(i * nVertSmall + j) * 2] = TriData(tl, tr, bl, getDonutColor(v)); 
@@ -347,7 +318,7 @@ void transformDonutVectors(const p3 standingContainerp3[], p3 changingContainerp
         }
 		// project to 2D
         float dz = campos.z - v.z;
-        if (dz == 0) dz = 0.001f; // invalid z value
+        if (dz == 0.f) dz = 0.001f; // invalid z value
         float ratio = campos.z / dz;
         p2 dp((campos.x - v.x) * ratio + 0.5f, (campos.y - v.y) * ratio + 0.5f); // centered
         changingContainerp2[i] = dp;
@@ -396,6 +367,7 @@ void informUserResize(size_t w, size_t h) {
 	std::cout << "\n ";
 	std::cin.get();
 }
+
 p3 getCamPoint(float fov, float resx=1.f) {
     if (fov == 0) {
 		// orthographic projection
@@ -413,6 +385,7 @@ int main()
     const size_t max_str_size = WIDTH * HEIGHT * pixelTemplateStr.size() + HEIGHT * endlnTemplateStr.size();
 	terminalString.resize(max_str_size); // preallocate enough space
     const int fps = 60;
+
     // ----- donut vars
 	constexpr size_t nVertBig = 200;
     constexpr size_t nVertSmall = 73;
@@ -432,30 +405,33 @@ int main()
 
     TriData triBuffer[nPts * 2];
     std::vector<Tri> triarr;
-    triarr.reserve(nPts); // maximum number of triangles to be rendered
+    triarr.reserve(nPts); // maximum number of triangles to be rendered is half the amount of triangles
 
 	generateDonutVars(standingPoints3d, triBuffer, rbig, rsmall, nVertBig, nVertSmall);
 	// ----- end donut vars
+
     informUserResize(WIDTH, HEIGHT);
     float t = 0.0f;
 	double dt = 0.0f;
     auto lastTime = std::chrono::high_resolution_clock::now();
-    //std::vector<Tri> triarr;
-	//makeTriArrayTest(triarr);
-	// create a triangle for testing
     std::cout << "\033[?25l"; // hide mouse
     std::cout << "\033[0m";  
+
     size_t maxval = 0;
     while (true) {
         t += 0.05f;
+
+        center.x = 0.25f*cosf(t * 0.5f);
+        center.y = 0.25f*sinf(t * 0.5f);
+
         setBufferBlack(obj);
-        applyTriShader(obj, triarr);
-        buildRGB(terminalString, obj, WIDTH, HEIGHT);
+        applyTriangleShader(obj, triarr);
+        makeRGBstring(terminalString, obj, WIDTH, HEIGHT);
         transformDonutVectors(standingPoints3d, changingPoints3d, points2d, nPts, center, camPoint, fov, t, t, t);
         getValidTriangles(triarr, points2d, changingPoints3d, triBuffer, nPts, camPoint, lightSource);
-		center.x = cosf(t * 0.5f);
-		center.y = sinf(t * 0.5f);
-		center.z = 3.f + 3 * sinf(t);
+
+
+		
         std::cout << "\033[H";
 		std::cout << std::flush << terminalString;
 
