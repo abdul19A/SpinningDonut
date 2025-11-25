@@ -10,15 +10,32 @@
 
 const int WIDTH = 150;
 const int HEIGHT = 150;
-const float MIN_BRIGHTNESS = 0.1f;
-const float DX = 1.0f / WIDTH;
-const float DY = 1.0f / HEIGHT;
-const float CX = DX / 2;
-const float CY = DY / 2;
-const float maxPixelSize = 1.f / (std::max(WIDTH, HEIGHT));
-const float sprinklePercentage = 0.05f;
-unsigned int seed = 100;
+const double MIN_BRIGHTNESS = 0.2;
 
+const float PIXEL_WIDTH = 1.0f / WIDTH;
+const float PIXEL_HEIGHT = 1.0f / HEIGHT;
+const float PIXEL_MID_X = PIXEL_WIDTH / 2;
+const float PIXEL_MID_Y = PIXEL_HEIGHT / 2;
+
+constexpr uint8_t STARTING_ALPHA = 255; // starting alpha for all colors, must toggle backface culling
+const bool CAN_CULL_BACKFACE = STARTING_ALPHA == 255; // backface culling only works with opaque objects
+
+const size_t seed = 67; // random seed for sprinkle generation, i chose 67 arbitrarily
+
+const float FOV = 90;
+
+// type definitions
+using timer = std::chrono::high_resolution_clock;
+
+using timePoint = std::chrono::time_point<std::chrono::high_resolution_clock>;
+
+using duration = std::chrono::duration<double>;
+
+using RgbArray = std::array<uint8_t, 4>;
+
+using IndexArray = std::array<size_t, 3>;
+
+// struct definitions
 struct Vec3 {
     float x = 0.f;
     float y = 0.f;
@@ -34,8 +51,6 @@ struct Vec2 {
     Vec2(float x, float y) : x(x), y(y) {}
     Vec2(Vec3 pt) : x(pt.x), y(pt.y) {}
 };
-
-using RgbArray = std::array<uint8_t, 4>;
 
 struct Triangle {
     Vec2 a;
@@ -54,14 +69,13 @@ struct Camera {
     Camera(Vec3 pos, float fov) : pos(pos), fov(fov) {}
 };
 
+// type definitions for buffers 
+using TriangleBuffer = std::vector<Triangle>;
+
 template <size_t N>
 using RgbBuffer = std::array<RgbArray, N>;
 
 using PixelBuffer = std::array<RgbArray, WIDTH * HEIGHT>;
-
-using IndexArray = std::array<size_t, 3>;
-
-using TriangleArray = std::vector<Triangle>;
 
 template <size_t N>
 using IndexBuffer = std::array<IndexArray, N>;
@@ -72,53 +86,36 @@ using Vec3Buffer = std::array<Vec3, N>;
 template <size_t N>
 using Vec2Buffer = std::array<Vec2, N>;
 
-
+// terminal output templates for size measuring
 const std::string pixelTemplateStr = "\033[48;2;255;255;255m  ";
-const std::string endlnTemplateStr = "\n";
-constexpr float pi = 3.14159f;
+const std::string lineEndTemplateStr = "\n";
+const std::string stringEndTemplateStr = "\033[0m\n";
+const size_t MAX_STR_SIZE = WIDTH * HEIGHT * pixelTemplateStr.size() + HEIGHT * lineEndTemplateStr.size() + stringEndTemplateStr.size();
+constexpr float pi = 3.14159f; 
 
-constexpr int numSprinkles = 6;
-const std::array<RgbArray, numSprinkles> sprinkleColors = {
-    RgbArray{ 6, 181, 131, 255 },
-    RgbArray{ 239, 221, 0, 255 },
-    RgbArray{ 249, 159, 13, 255 },
-    RgbArray{ 156, 47, 188, 255 },
-    RgbArray{ 227, 4, 39, 255 },
-    RgbArray{ 9, 148, 227, 255 }
+// sprinkle constants and colors
+const float sprinklePercentage = 0.05f;
+constexpr int numSprinkleColors = 6;
+const std::array<RgbArray, numSprinkleColors> sprinkleColors = {
+    RgbArray{ 6, 181, 131,  STARTING_ALPHA },
+    RgbArray{ 239, 221, 0,  STARTING_ALPHA },
+    RgbArray{ 249, 159, 13, STARTING_ALPHA },
+    RgbArray{ 156, 47, 188, STARTING_ALPHA },
+    RgbArray{ 227, 4, 39,   STARTING_ALPHA },
+    RgbArray{ 9, 148, 227,  STARTING_ALPHA }
 };
 
+// random initializations
 std::minstd_rand rng(seed);
-std::uniform_int_distribution<int> sprinkle(0, numSprinkles-1);
+std::uniform_int_distribution<int> sprinkle(0, numSprinkleColors -1);
 std::uniform_real_distribution<float> chance(0, 1);
 
-bool isInsideScreen(Vec2 pt) {
-    return !(pt.x < 0.f || pt.x > 1.f || pt.y < 0.f || pt.y > 1.f);
-}
-bool isBehindScreen(Vec3 pt) {
-    return pt.z < 0;
-}
+// triangle operators
 bool compareTriangles(const Triangle& t1, const Triangle& t2) {
     return t1.depth > t2.depth; // farthest to nearest
 }
 
-RgbArray operator*(const RgbArray& lhs, float rhs) {
-    return RgbArray{
-    static_cast<uint8_t>(rhs * lhs[0]),
-    static_cast<uint8_t>(rhs * lhs[1]),
-    static_cast<uint8_t>(rhs * lhs[2]),
-                               lhs[3]
-    };
-}
-// rgb brightness operator
-RgbArray operator*(float lhs, const RgbArray& rhs) {
-    return RgbArray{
-    static_cast<uint8_t>(lhs * rhs[0]),
-    static_cast<uint8_t>(lhs * rhs[1]),
-    static_cast<uint8_t>(lhs * rhs[2]),
-                               rhs[3]
-    };
-}
-// p3 operators
+// vec3 operators
 Vec3 operator-(const Vec3& lhs, const Vec3& rhs) {
     return Vec3{ lhs.x - rhs.x, lhs.y - rhs.y, lhs.z - rhs.z };
 }
@@ -144,8 +141,11 @@ Vec3 cross(const Vec3& a, const Vec3& b) {
 Vec3 normalize(Vec3 obj) {
     return 1.f / sqrtf(dot(obj, obj)) * obj;
 }
+bool isBehindScreen(Vec3 pt) {
+    return pt.z < 0;
+}
 
-// p2 operators
+// vec2 operators
 Vec2 operator+(const Vec2& lhs, const Vec2& rhs) {
     return Vec2{ lhs.x + rhs.x, lhs.y + rhs.y};
 }
@@ -158,6 +158,9 @@ Vec2 operator*(const Vec2& lhs, float rhs) {
 Vec2 operator*(float lhs, const Vec2& rhs) {
     return Vec2{ lhs * rhs.x, lhs * rhs.y };
 }
+bool isInsideScreen(Vec2 pt) {
+    return !(pt.x < 0.f || pt.x > 1.f || pt.y < 0.f || pt.y > 1.f);
+}
 float dot(const Vec2& a, const Vec2& b) {
     return a.x * b.x + a.y * b.y;
 }
@@ -169,49 +172,52 @@ float sgnArea(const Vec2& a, const Vec2& b) {
 }
 
 // creates string to output from rgb buffer
-void makeRGBstring(std::string& ostring, const PixelBuffer& buf, size_t w, size_t h) {
-    size_t offset = 0;
+void showRGBbuffer(std::string& ostring, const PixelBuffer& buf, const size_t w, const size_t h, const size_t& cap) {
+    size_t offset  = 0;
+    offset += snprintf(&ostring[offset], cap - offset, "\033[H");
     for (size_t y = 0; y < h; ++y) {
         for (size_t x = 0; x < w; ++x) {
             const auto& p = buf[y * w + x];
-            offset += snprintf(&ostring[offset], ostring.size() - offset,
-                "\033[48;2;%d;%d;%dm  ", p[0], p[1], p[2]);
+            offset += snprintf(&ostring[offset], cap - offset, "\033[48;2;%d;%d;%dm  ", p[0], p[1], p[2]);
         }
-        offset += snprintf(&ostring[offset], ostring.size() - offset, "\n");
+        offset += snprintf(&ostring[offset], cap - offset, "\n");
     }
-    offset += snprintf(&ostring[offset], ostring.size() - offset, "\033[0m\n");
-
-    ostring.resize(offset);
+    std::cout.write(ostring.data(), offset);
 }
-// resets the rgb buffer
+
 void setBufferBlack(PixelBuffer& buf) {
-    for (auto& p : buf) {
-        p = { 0, 0, 0, 0 }; 
+    for (RgbArray& p : buf) {
+        p = RgbArray{ 0, 0, 0, 255}; 
     }
 }
 // blends alpha values
 
 void applyColor(RgbArray& dest, const RgbArray& src) {
     // simple alpha blending assuming src alpha is in src[3]
-    float alpha = src[3] / 255.0f;
+    float alpha = src[3]/255.f;
     for (size_t i = 0; i < 3; i++) {
-        dest[i] = static_cast<uint8_t>(dest[i] * (1 - alpha) + src[i] * alpha);
+        dest[i] = static_cast<uint8_t>(dest[i] * (1-alpha) + src[i] * alpha);
     }
 
 }
 // creates a bounding box to loop over for each triangle
-void applyTriangleShader(PixelBuffer& buf, TriangleArray& triangleArray)
+void generatePixelBuffer(PixelBuffer& buf, TriangleBuffer& TriangleBuffer)
 {   
-    size_t idx = 0;
-    for (const Triangle &tri: triangleArray) {
-        // bounding box 
-		int minX = static_cast<int>(          ( std::min({ tri.a.x, tri.b.x, tri.c.x }) * WIDTH) );  // finds minx while flooring (not using floor for speed)
-        int maxX = static_cast<int>(std::ceil ( std::max({ tri.a.x, tri.b.x, tri.c.x }) * WIDTH) );
-        int minY = static_cast<int>(          ( std::min({ tri.a.y, tri.b.y, tri.c.y }) * HEIGHT) );
-        int maxY = static_cast<int>(std::ceil ( std::max({ tri.a.y, tri.b.y, tri.c.y }) * HEIGHT) );
+    for (const Triangle &tri: TriangleBuffer) {
+		int minX = static_cast<int>((std::min({ 1.f, tri.a.x, tri.b.x, tri.c.x }) * WIDTH)  + 0.5f - 1.f);  // finds minx while flooring (not using floor for speed)
+        int maxX = static_cast<int>((std::max({ 0.f, tri.a.x, tri.b.x, tri.c.x }) * WIDTH)  + 0.5f + 1.f);
+        int minY = static_cast<int>((std::min({ 1.f, tri.a.y, tri.b.y, tri.c.y }) * HEIGHT) + 0.5f - 1.f);
+        int maxY = static_cast<int>((std::max({ 0.f, tri.a.y, tri.b.y, tri.c.y }) * HEIGHT) + 0.5f + 1.f);
+        if (maxX < 0 || minX >= WIDTH || maxY < 0 || minY >= HEIGHT) continue;
+        
+        maxX = std::min(maxX, WIDTH);
+        minX = std::max(minX, 0);
+        maxY = std::min(maxY, HEIGHT);
+        minY = std::max(minY, 0);
 
 		// stored precomputations
-        float denom = (tri.b.y - tri.c.y) * (tri.a.x - tri.c.x) + (tri.c.x - tri.b.x) * (tri.a.y - tri.c.y);
+
+        
 		// The denominator is negative when the triangle is wound clockwise, which is what we want for our coordinate system
 		// make sure the alpha, beta, gamma tests are consistent with that
         float v1 = (tri.b.y - tri.c.y)
@@ -219,24 +225,29 @@ void applyTriangleShader(PixelBuffer& buf, TriangleArray& triangleArray)
             , v3 = (tri.c.y - tri.a.y)
 			, v4 = (tri.a.x - tri.c.x);
 
-        if (maxX < 0 || minX >= WIDTH || maxY < 0 || minY >= HEIGHT) continue;
-        if (denom == 0) continue; //early outs
+        float denom = v1 * v4 + v2 * (tri.a.y - tri.c.y);
+        
+        
+		if (denom == 0.f) continue; //early outs, we only want valid triangles
+        float denomInverse = 1.f / denom;
+        float denomSign = std::copysignf(1.f, denom);
 
         for (int iy = minY; iy < maxY; iy++) {
-            float y = iy * DY + CY;
+            float y = iy * PIXEL_HEIGHT + PIXEL_MID_Y;
             for (int ix = minX; ix < maxX; ix++) {
-                float x = ix * DX + CX;
-                float alpha = v1 * (x - tri.c.x) + v2 * (y - tri.c.y);
-                if (alpha >= 0) continue;
-
-                float beta = v3 * (x - tri.c.x) + v4 * (y - tri.c.y);
-                if (beta >= 0) continue;
-
-				if (beta >= 0 || beta + alpha < denom) continue;
-
-                buf[iy * WIDTH + ix] = tri.col;
+                float x = ix * PIXEL_WIDTH + PIXEL_MID_X;
                 
+                float coverage = 1.f;
+                float alpha = (v1 * (x - tri.c.x) + v2 * (y - tri.c.y)) * denomInverse;
+                if (alpha <= 0.f) continue;
+                float beta  = (v3 * (x - tri.c.x) + v4 * (y - tri.c.y)) * denomInverse;
+                if (beta  <= 0.f) continue;
+                float gamma = 1.f - alpha - beta; 
+                if (gamma <= 0.f) continue;
 
+                applyColor(buf[iy * WIDTH + ix], tri.col);
+                
+                
             }
 		}
     }
@@ -244,15 +255,15 @@ void applyTriangleShader(PixelBuffer& buf, TriangleArray& triangleArray)
 // gets the colors for a pink sprinkle donut
 RgbArray getDonutColor(Vec3 point) {
     if (point.z > 0.f) {
-        return RgbArray{ 223, 140, 67, 255 };
+        return RgbArray{ 223, 140, 67, STARTING_ALPHA };
 	}
     // donut frosting and sprinkles
     if (chance(rng) <= sprinklePercentage) {
         return sprinkleColors[sprinkle(rng)];
     }
-    return RgbArray{ 255, 0, 255, 255 };
+    return RgbArray{ 255, 0, 255, STARTING_ALPHA };
 }
-// creates the unmodified and untranslated donut points, creates 
+// creates the unmodified and untranslated donut points 
 
 template<size_t nVertBig, size_t nVertSmall>
 Vec3Buffer <nVertBig*nVertSmall  > generateDonutPointBuffer(float bigR, float smallR)
@@ -281,6 +292,7 @@ Vec3Buffer <nVertBig*nVertSmall  > generateDonutPointBuffer(float bigR, float sm
     }
     return points;
 }
+// creates the donut index buffer
 template<size_t nVertBig, size_t nVertSmall>
 IndexBuffer<nVertBig*nVertSmall*2> generateDonutIndexBuffer()
 {
@@ -289,16 +301,20 @@ IndexBuffer<nVertBig*nVertSmall*2> generateDonutIndexBuffer()
     {
         for (size_t j = 0; j < nVertSmall; j++)
         {
-            size_t tl = i * nVertSmall + j;
-            size_t tr = ((i + 1) % nVertBig) * nVertSmall + j;
-            size_t bl = i * nVertSmall + (j + 1) % nVertSmall;
+            size_t tl =   i *                  nVertSmall +  j;
+            size_t tr = ((i + 1) % nVertBig) * nVertSmall +  j;
+            size_t bl =   i *                  nVertSmall + (j + 1) % nVertSmall;
             size_t br = ((i + 1) % nVertBig) * nVertSmall + (j + 1) % nVertSmall;
-            indexBuffer[(i * nVertSmall + j) * 2] = { tl, tr, bl };
-            indexBuffer[(i * nVertSmall + j) * 2 + 1] = { tr, br, bl };
+
+            size_t quadIndex = i * nVertSmall + j;
+
+            indexBuffer[quadIndex * 2    ] = { tl, tr, bl };
+            indexBuffer[quadIndex * 2 + 1] = { tr, br, bl };
         }
     }
     return indexBuffer;
 }
+// creates the rgb buffer for the donut
 template<size_t nVertBig, size_t nVertSmall>
 RgbBuffer<nVertBig*nVertSmall*2> generateDonutRgbBuffer(const Vec3Buffer<nVertBig* nVertSmall>& points)
 {
@@ -314,12 +330,11 @@ RgbBuffer<nVertBig*nVertSmall*2> generateDonutRgbBuffer(const Vec3Buffer<nVertBi
     }
     return rgbBuffer;
 }
-
+// translates and rotates the donut points
 template<size_t N>
-void translateDonut(const Vec3Buffer<N> donut3dBuffer, Vec3Buffer<N>& translatedBuffer,
-                 const Vec3& center, const float thetaX=0.f, const float thetaY=0.f, const float thetaZ=0.f)
+void translateDonut(const Vec3Buffer<N> donut3dBuffer, Vec3Buffer<N>& translatedBuffer, const Vec3& center, const float thetaX=0.f, const float thetaY=0.f, const float thetaZ=0.f)
 {
-    if (thetaX == 0.f && thetaY == 0.f && thetaZ == 0.f) return;
+    
     for (size_t i = 0; i < N; i++) {
         const Vec3 &p = donut3dBuffer[i];
         Vec3 v = p;
@@ -345,6 +360,7 @@ void translateDonut(const Vec3Buffer<N> donut3dBuffer, Vec3Buffer<N>& translated
         translatedBuffer[i] = v;
     }
 }
+// projects the translated donut points into 2d space
 template<size_t numPoints>
 void projectDonut(Vec2Buffer<numPoints>& translatedBuffer, const Vec3Buffer<numPoints>& vec3buffer, const Camera cam) {
     for (size_t i = 0; i < numPoints; i++) {
@@ -352,7 +368,7 @@ void projectDonut(Vec2Buffer<numPoints>& translatedBuffer, const Vec3Buffer<numP
 
         float dz = cam.pos.z - v.z;
         if (dz == 0.f) dz = 0.0001f; // invalid z value
-
+        
         float ratio = cam.pos.z / dz;
         translatedBuffer[i] = Vec2(
             (cam.pos.x - v.x) * ratio + 0.5f,
@@ -360,13 +376,33 @@ void projectDonut(Vec2Buffer<numPoints>& translatedBuffer, const Vec3Buffer<numP
         ); //                        centered
     }
 }
+// applies brightness to rgb color
+RgbArray applyBrightness(const RgbArray& col, float t) {
+    double l = 4.f*pow(t-0.5f, 3) + 0.5f;
+    l = std::clamp(l, MIN_BRIGHTNESS, 1.0);
+	RgbArray f, o;
+    if (l < 0.5) {
+        l *= 2.f;
+        f = col;
+		o = { 0,0,0, col[3] };
+    } else {
+        l = l * 2.f - 1.f;
+        f = { 255, 255, 255, col[3] };
+        o = col;
+    };
+    return RgbArray{
+        static_cast<uint8_t>((f[0] - o[0]) * l + o[0]),
+        static_cast<uint8_t>((f[1] - o[1]) * l + o[1]),
+        static_cast<uint8_t>((f[2] - o[2]) * l + o[2]),
+        col[3]
+    };
+    
+}
+// generates a sorted 2d triangle array from the buffers
 template <size_t N>
-void generateTriangleArray(TriangleArray& triangleArray, 
-                           const Vec3Buffer<N>& vec3buffer, const Vec2Buffer<N>& translatedBuffer,
-                           const IndexBuffer<2*N>& indexBuffer, const RgbBuffer<2*N>& rgbBuffer,
-                           Camera cam, const Vec3 lightSource)
+void generateTriangleBuffer(TriangleBuffer& triangleBuffer, const Vec3Buffer<N>& vec3buffer, const Vec2Buffer<N>& translatedBuffer, const IndexBuffer<2*N>& indexBuffer, const RgbBuffer<2*N>& rgbBuffer, Camera cam, const Vec3 lightSource)
 {
-    triangleArray.clear();
+    triangleBuffer.clear();
     for (size_t i = 0; i < N*2; i++){
         IndexArray indexArray = indexBuffer[i];
 		Vec2 screenP1 = translatedBuffer[indexArray[0]];
@@ -391,30 +427,31 @@ void generateTriangleArray(TriangleArray& triangleArray,
         
 		Vec3 camVector = triangleMidpoint - cam.pos;
         Vec3 normal = normalize( cross(worldP3 - worldP1, worldP2 - worldP1) );
-		if (dot(normal, camVector) < 0) continue; // backface culling
+		if (CAN_CULL_BACKFACE && dot(normal, camVector) < 0) continue; // backface culling
 
         Vec3 lightVector = normalize(lightSource - triangleMidpoint);
-        float brightness = std::max(MIN_BRIGHTNESS, dot(lightVector, normal) );
-        triangleArray.push_back(
+
+        float brightness = std::max(0.0f, dot(lightVector, normal) ); // lighting (0-1)
+        
+        triangleBuffer.push_back(
             Triangle(
                 screenP1,
                 screenP2,
                 screenP3,
-                rgbBuffer[i] * brightness, 
+                applyBrightness(rgbBuffer[i], brightness),
                 triangleMidpoint.z       // sorting measure
+
             )
         );
     }
-    std::sort(triangleArray.begin(), triangleArray.end(), compareTriangles);
+    std::sort(triangleBuffer.begin(), triangleBuffer.end(), compareTriangles);
 }
-
+// inform the user to resize their terminal
 void informUserResize(size_t w, size_t h) {
     std::cout << "please resize your terminal to fit all the dashes, then press any button when you are ready.\n";
     for (size_t i = 0; i < w; i++) {
         std::cout << "--";
 	}
-    std::cin.get();
-    std::cout << "please calibrate the height too, press enter to show, and enter again when you are ready";
     std::cin.get();
     for (size_t j = 0; j < w; j++) {
         std::cout << "\n|||";
@@ -422,7 +459,7 @@ void informUserResize(size_t w, size_t h) {
 	std::cout << "\n ";
 	std::cin.get();
 }
-
+// gets the camera point based on fov and resolution
 Vec3 getCameraPoint(float fov, float resx=1.f) {
     if (fov == 0) {
 		// orthographic projection
@@ -438,30 +475,22 @@ int main()
     PixelBuffer obj;
     setBufferBlack(obj);
     std::string terminalString;
-    const size_t max_str_size = WIDTH * HEIGHT * pixelTemplateStr.size() + HEIGHT * endlnTemplateStr.size();
-	terminalString.resize(max_str_size); // preallocate enough space
-    const int fps = 60;
+	terminalString.resize(MAX_STR_SIZE); // preallocate enough space
 
-    // ----- donut vars
-	constexpr size_t nVertBig = 100;
+    // ----- donut vars -- to change
+	constexpr size_t nVertBig = 40;
     constexpr size_t nVertSmall = 20;
     constexpr size_t nPoints = nVertBig * nVertSmall;
     constexpr float rbig = 0.2f;
     constexpr float rsmall = 0.1f;
 
-	const int fov = 100;
-    const Vec3 camPoint = getCameraPoint(fov);
+    const Vec3 camPoint = getCameraPoint(FOV);
 
-	Camera cam{ camPoint, static_cast<float>(fov) };
+	Camera cam{ camPoint, FOV };
     Vec3 lightSource{ -1000.f, -1000.f, 1000.f };
 
- 
-    Vec3 standingPoints3d[nPoints];
-    Vec3 changingPoints3d[nPoints];
-    Vec2 points2d[nPoints];
-
-    TriangleArray donutTriangleArray;
-    donutTriangleArray.reserve(nPoints); // maximum number of triangles to be rendered is half the amount of triangles
+    TriangleBuffer donutTriangleBuffer;
+    donutTriangleBuffer.reserve(nPoints); // maximum number of triangles to be rendered is half the amount of triangles
 
     Vec3 donutCenter(0.f, 0.f, 0.62f);
 
@@ -473,29 +502,45 @@ int main()
     Vec2Buffer<nPoints> donutProjectedPoints;
 	// ----- end donut vars
 
+    // ask user to resize window
     informUserResize(WIDTH, HEIGHT);
+    
+    // changing variables per loop, based on dt
+    timePoint timerStart = timer::now();
+    timePoint timerCur = timer::now();
+    duration dt = timerStart - timerCur;
     float t = 0.0f;
-	double dt = 0.0f;
-    auto lastTime = std::chrono::high_resolution_clock::now();
+	
+    
     std::cout << "\033[?25l"; // hide mouse
     std::cout << "\033[0m";  
 
-    size_t maxval = 0;
     while (true) {
-        t += 0.05f;
-        donutCenter.x = 0.25f*cosf(t * 0.5f);
-        donutCenter.y = 0.25f*sinf(t * 0.5f);
+        // update loop variables
+        t += 1.f * static_cast<float>(dt.count());
+        timerCur = timer::now();
+        dt = timerCur - timerStart;
+        timerStart = timerCur;
 
+        // --- looped functions
         setBufferBlack(obj);
-        translateDonut(donutPointBuffer, donutTranslatedPoints, donutCenter, t * 0.3f, t * 0.2f, t * 0.4f);
+        // move light source
+        lightSource.x = 1000.f * cosf(t);
+        lightSource.y = 1000.f * sinf(t);
+        // move donut
+        donutCenter.x = sin(t);
+        donutCenter.y = cos(t);
+		donutCenter.z = 1.f;
+        // translate the donut point to new center and updated rotations
+        translateDonut(donutPointBuffer, donutTranslatedPoints, donutCenter, t, t, t);
+		// project the translated points into 2d space 
 		projectDonut(donutProjectedPoints, donutTranslatedPoints, cam);
-        generateTriangleArray(donutTriangleArray, donutTranslatedPoints, donutProjectedPoints, donutIndexBuffer, donutRgbBuffer, cam, lightSource);
-        
-        applyTriangleShader(obj, donutTriangleArray);
-        makeRGBstring(terminalString, obj, WIDTH, HEIGHT);
-
-        std::cout << "\033[H";
-		std::cout << std::flush << terminalString;
+        // create a sorted array of valid triangles
+        generateTriangleBuffer(donutTriangleBuffer, donutTranslatedPoints, donutProjectedPoints, donutIndexBuffer, donutRgbBuffer, cam, lightSource);
+        // create pixel buffer
+        generatePixelBuffer(obj, donutTriangleBuffer);
+        // display into terminal
+        showRGBbuffer(terminalString, obj, WIDTH, HEIGHT, MAX_STR_SIZE);
 
     }
 
