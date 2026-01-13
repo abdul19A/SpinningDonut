@@ -8,7 +8,7 @@
 #include <thread>
 #include <random>
 
-const int WIDTH = 150;
+constexpr int WIDTH = 150;
 const int HEIGHT = 150;
 const double MIN_BRIGHTNESS = 0.2;
 
@@ -16,6 +16,11 @@ const float PIXEL_WIDTH = 1.0f / WIDTH;
 const float PIXEL_HEIGHT = 1.0f / HEIGHT;
 const float PIXEL_MID_X = PIXEL_WIDTH / 2;
 const float PIXEL_MID_Y = PIXEL_HEIGHT / 2;
+const size_t PIXEL_TEXT_LENGTH = 2; // each pixel is represented by two characters in terminal
+const size_t PIXELS_PER_LINE = WIDTH * PIXEL_TEXT_LENGTH;
+
+const std::string SpaceStr(WIDTH* PIXEL_TEXT_LENGTH + 1, ' '); // pre generated space string for terminal output , +1 for added safety
+const char* SPACE_CSTR = SpaceStr.data();
 
 constexpr uint8_t STARTING_ALPHA = 255; // starting alpha for all colors, must toggle backface culling
 const bool CAN_CULL_BACKFACE = STARTING_ALPHA == 255; // backface culling only works with opaque objects
@@ -23,6 +28,10 @@ const bool CAN_CULL_BACKFACE = STARTING_ALPHA == 255; // backface culling only w
 const size_t seed = 67; // random seed for sprinkle generation, i chose 67 arbitrarily
 
 const float FOV = 90;
+
+// long space generation for terminal output
+//constexpr auto LONG_SPACE_ARRAY = generateLongSpace();
+//const char* longSpace = LONG_SPACE_ARRAY.data();
 
 // type definitions
 using timer = std::chrono::high_resolution_clock;
@@ -90,6 +99,7 @@ using Vec2Buffer = std::array<Vec2, N>;
 const std::string pixelTemplateStr = "\033[48;2;255;255;255m  ";
 const std::string lineEndTemplateStr = "\n";
 const std::string stringEndTemplateStr = "\033[0m\n";
+const size_t TEMPLATE_STR_SIZE = pixelTemplateStr.size();
 const size_t MAX_STR_SIZE = WIDTH * HEIGHT * pixelTemplateStr.size() + HEIGHT * lineEndTemplateStr.size() + stringEndTemplateStr.size();
 constexpr float pi = 3.14159f; 
 
@@ -114,6 +124,12 @@ std::uniform_real_distribution<float> chance(0, 1);
 bool compareTriangles(const Triangle& t1, const Triangle& t2) {
     return t1.depth > t2.depth; // farthest to nearest
 }
+// rgbarray operators
+bool compareRGB(const RgbArray& c1, const RgbArray& c2) {
+        return c1[0] == c2[0] && 
+               c1[1] == c2[1] && 
+               c1[2] == c2[2];
+    }
 
 // vec3 operators
 Vec3 operator-(const Vec3& lhs, const Vec3& rhs) {
@@ -138,6 +154,7 @@ Vec3 cross(const Vec3& a, const Vec3& b) {
         a.x * b.y - a.y * b.x
     };
 }
+
 Vec3 normalize(Vec3 obj) {
     return 1.f / sqrtf(dot(obj, obj)) * obj;
 }
@@ -170,19 +187,54 @@ Vec2 normalize(Vec2 obj) {
 float sgnArea(const Vec2& a, const Vec2& b) {
 	return a.x * b.y - a.y * b.x;
 }
-
+// 
+constexpr auto generateLongSpace() {
+    std::array<char, WIDTH * 2> longSpace{};
+    for (size_t i = 0; i < WIDTH*2; i++) {
+        longSpace[i] = ' ';
+	}
+    return longSpace;
+}
 // creates string to output from rgb buffer
 void showRGBbuffer(std::string& ostring, const PixelBuffer& buf, const size_t w, const size_t h, const size_t& cap) {
-    size_t offset  = 0;
+    ostring.resize(cap);
+    size_t offset = 0;
     offset += snprintf(&ostring[offset], cap - offset, "\033[H");
     for (size_t y = 0; y < h; ++y) {
-        for (size_t x = 0; x < w; ++x) {
-            const auto& p = buf[y * w + x];
-            offset += snprintf(&ostring[offset], cap - offset, "\033[48;2;%d;%d;%dm  ", p[0], p[1], p[2]);
+        RgbArray prevPixel = buf[y * w]; // leftmost pixel
+        RgbArray curPixel;
+        size_t substringSize = PIXEL_TEXT_LENGTH;
+        for (size_t x = 1; x < w; ++x) {
+			// pixel at (x,y)
+            curPixel = buf[y * w + x];
+            if (compareRGB(prevPixel, curPixel)) {
+                // if they are the same, add to counter and skip
+                substringSize+=PIXEL_TEXT_LENGTH;
+                continue;
+            }
+			// else, print the previous color block
+			offset += snprintf(&ostring[offset], cap - offset, "\033[48;2;%d;%d;%dm%.*s", // minimize snprintf calls & terminal rehighliting with same color
+                prevPixel[0],// r
+                prevPixel[1],// g
+                prevPixel[2],// b
+                substringSize, // substring length
+                SPACE_CSTR     // cstring
+            );
+			substringSize = PIXEL_TEXT_LENGTH; // reset substring size
+			prevPixel = curPixel;
+			// set background color using ANSI escape codes
         }
+        offset += snprintf(&ostring[offset], cap - offset, "\033[48;2;%d;%d;%dm%.*s",
+            curPixel[0],// r
+            curPixel[1],// g
+            curPixel[2],// b
+            substringSize, // substring length
+            SPACE_CSTR     // cstring
+        );
         offset += snprintf(&ostring[offset], cap - offset, "\n");
     }
     std::cout.write(ostring.data(), offset);
+    std::cout << "\033[0m";
 }
 
 void setBufferBlack(PixelBuffer& buf) {
@@ -379,7 +431,7 @@ void projectDonut(Vec2Buffer<numPoints>& translatedBuffer, const Vec3Buffer<numP
 // applies brightness to rgb color
 RgbArray applyBrightness(const RgbArray& col, float t) {
     double l = 4.f*pow(t-0.5f, 3) + 0.5f;
-    l = std::clamp(l, MIN_BRIGHTNESS, 1.0);
+    l = std::min(std::max(l, MIN_BRIGHTNESS), 1.0);
 	RgbArray f, o;
     if (l < 0.5) {
         l *= 2.f;
@@ -481,6 +533,8 @@ int main()
 	constexpr size_t nVertBig = 40;
     constexpr size_t nVertSmall = 20;
     constexpr size_t nPoints = nVertBig * nVertSmall;
+    constexpr size_t nTriangles = nPoints * 2;
+
     constexpr float rbig = 0.2f;
     constexpr float rsmall = 0.1f;
 
@@ -494,9 +548,9 @@ int main()
 
     Vec3 donutCenter(0.f, 0.f, 0.62f);
 
-    const Vec3Buffer donutPointBuffer = generateDonutPointBuffer<nVertBig, nVertSmall>(rbig, rsmall);
-    const IndexBuffer donutIndexBuffer = generateDonutIndexBuffer<nVertBig, nVertSmall>();
-    const RgbBuffer donutRgbBuffer = generateDonutRgbBuffer<nVertBig, nVertSmall>(donutPointBuffer);
+    const Vec3Buffer<nPoints> donutPointBuffer = generateDonutPointBuffer<nVertBig, nVertSmall>(rbig, rsmall);
+    const IndexBuffer<nTriangles>  donutIndexBuffer = generateDonutIndexBuffer<nVertBig, nVertSmall>();
+    const RgbBuffer<nTriangles> donutRgbBuffer = generateDonutRgbBuffer<nVertBig, nVertSmall>(donutPointBuffer);
 
     Vec3Buffer<nPoints> donutTranslatedPoints;
     Vec2Buffer<nPoints> donutProjectedPoints;
@@ -543,7 +597,4 @@ int main()
         showRGBbuffer(terminalString, obj, WIDTH, HEIGHT, MAX_STR_SIZE);
 
     }
-
-    std::cout << "\033[ ?25h";   // show cursor
-    std::cout << "\033[?1049l"; // restore buffer
 }   
