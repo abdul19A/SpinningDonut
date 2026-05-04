@@ -1,11 +1,11 @@
-#include <random>
-#include "vector.hpp"
-#include "triangle.hpp"
-#include "controls.hpp"
+#pragma once
 
-extern const size_t seed; 
+#include <random>
+#include "triangle.hpp"
+
+inline const size_t seed = 67; 
 // random initializations
-inline std::minstd_rand rng(67);
+inline std::minstd_rand rng(seed);
 inline std::uniform_int_distribution<int> sprinkle(0, numSprinkleColors - 1);
 inline std::uniform_real_distribution<float> chance(0, 1);
 
@@ -38,6 +38,7 @@ Vec3Buffer <nVertBig*nVertSmall  > generateDonutPointBuffer(float bigR, float sm
     }
     return points;
 }
+
 // creates the donut index buffer
 template<size_t nVertBig, size_t nVertSmall>
 IndexBuffer<nVertBig*nVertSmall*2> generateDonutIndexBuffer() {
@@ -59,6 +60,7 @@ IndexBuffer<nVertBig*nVertSmall*2> generateDonutIndexBuffer() {
     }
     return indexBuffer;
 }
+
 // creates the rgb buffer for the donut
 template<size_t nVertBig, size_t nVertSmall>
 RgbBuffer<nVertBig*nVertSmall*2> generateDonutRgbBuffer(const Vec3Buffer<nVertBig* nVertSmall>& points) {
@@ -74,6 +76,7 @@ RgbBuffer<nVertBig*nVertSmall*2> generateDonutRgbBuffer(const Vec3Buffer<nVertBi
     }
     return rgbBuffer;
 }
+
 // translates and rotates the donut points
 template<size_t N>
 void translateDonut(const Vec3Buffer<N> donut3dBuffer, Vec3Buffer<N>& translatedBuffer, const Vec3& center, const float thetaX=0.f, const float thetaY=0.f, const float thetaZ=0.f) {
@@ -110,7 +113,7 @@ void projectDonut(Vec2Buffer<numPoints>& translatedBuffer, const Vec3Buffer<numP
         Vec3 v = vec3buffer[i];
 
         float dz = cam.pos.z - v.z;
-        if (dz == 0.f) dz = 0.0001f; // invalid z value
+        if (dz == 0.f) dz = 0.0001f; // invalid z value, set to valid
         
         float ratio = cam.pos.z / dz;
         translatedBuffer[i] = Vec2(

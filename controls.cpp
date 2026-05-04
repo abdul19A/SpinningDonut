@@ -12,6 +12,7 @@ void informUserResize(size_t w, size_t h) {
 	std::cout << "\n ";
 	std::cin.get();
 }
+
 // gets the camera point based on fov and resolution
 Vec3 getCameraPoint(float fov, float resx) {
     if (fov == 0) {
@@ -21,4 +22,16 @@ Vec3 getCameraPoint(float fov, float resx) {
     float fovRad = fov * (3.14159f / 180.f);
     float z = resx / tanf(fovRad / 2);
     return Vec3{0.f, 0.f, -z};
+}
+
+void startTerminal(){
+    std::cout << "\033[?25l"; // hide mouse
+    std::cout << "\033[0m";  // reset text format
+}
+
+void endTerminal(){
+    for (int i = 0; i < 1000000; i++){
+        std::cout << "\033[0m";  // reset text
+    }
+    std::cout << "\033[2J\033[H\033[?25h" << std::flush; // re enables mouse and 
 }

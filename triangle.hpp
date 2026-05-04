@@ -2,6 +2,7 @@
 
 #include <vector>
 #include <algorithm>
+
 #include "controls.hpp"
 #include "rgb.hpp"
 
@@ -52,11 +53,11 @@ void generateTriangleBuffer(TriangleBuffer& triangleBuffer, const Vec3Buffer<N>&
         
 		Vec3 camVector = triangleMidpoint - cam.pos;
         Vec3 normal = normalize( cross(worldP3 - worldP1, worldP2 - worldP1) );
+
 		if (CAN_CULL_BACKFACE && dot(normal, camVector) < 0) continue; // backface culling
 
         Vec3 lightVector = normalize(lightSource - triangleMidpoint);
-
-        float brightness = std::max(0.0f, dot(lightVector, normal) ); // lighting (0-1)
+        float brightness = std::max(0.0f, dot(lightVector, normal)); // lighting (0-1)
         
         triangleBuffer.push_back(
             Triangle(

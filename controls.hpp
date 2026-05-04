@@ -17,3 +17,5 @@ struct Camera {
 
 void informUserResize(size_t w, size_t h);
 Vec3 getCameraPoint(float fov, float resx);
+void startTerminal();
+void endTerminal();

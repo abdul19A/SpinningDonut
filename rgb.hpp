@@ -43,8 +43,10 @@ inline const std::array<RgbArray, numSprinkleColors> sprinkleColors = {
 };
 
 bool compareRGB(const RgbArray& c1, const RgbArray& c2);
+
 void showRGBbuffer(std::string& ostring, const PixelBuffer& buf, const size_t w, const size_t h, const size_t& cap);
 void setBufferBlack(PixelBuffer& buf);
+
 void applyColor(RgbArray& dest, const RgbArray& src);
 RgbArray applyBrightness(const RgbArray& col, float t);
 
