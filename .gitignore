@@ -1,0 +1,6 @@
+# object
+*.o
+
+# executable
+*.exe
+*.out
