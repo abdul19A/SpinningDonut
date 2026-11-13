@@ -1,5 +1,5 @@
 # SpinningDonut
-<img width="100" height="100" alt="image" src="https://github.com/user-attachments/assets/46d0de08-6744-432e-9296-a87b73d6c653" />
+<img width="500" height="500" alt="image" src="https://github.com/user-attachments/assets/46d0de08-6744-432e-9296-a87b73d6c653" />
 
 A spinning 3D donut rendered in your terminal, written in C++ from scratch. There are no graphics libraries. The donut is a triangle mesh that gets rotated, projected, shaded, sorted, rasterized into a pixel buffer, and printed as colored text.
 
